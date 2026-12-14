@@ -1,0 +1,144 @@
+/* ==========================================================================
+   Design Tokens — Three-Layer Architecture (Primitive -> Semantic -> Component)
+   KasKu: Editorial / Buku Kas Modern
+   ========================================================================== */
+
+:root {
+  /* ------------------------------------------------------------------------
+     Layer 1: Primitive Tokens (raw values)
+     ------------------------------------------------------------------------ */
+  --primitive-paper-50: #fdfbf7;
+  --primitive-paper-100: #f7f4ee;
+  --primitive-paper-200: #ede8dd;
+  --primitive-paper-300: #dcd5c7;
+
+  --primitive-ink-950: #141311;
+  --primitive-ink-900: #1c1a17;
+  --primitive-ink-800: #272420;
+  --primitive-ink-700: #3a3630;
+  --primitive-ink-600: #57524a;
+  --primitive-ink-400: #8c857b;
+  --primitive-ink-200: #d6d0c4;
+  --primitive-ink-100: #f2efe9;
+
+  --primitive-forest-800: #163a2c;
+  --primitive-forest-700: #1e4d3b;
+  --primitive-forest-600: #25614a;
+  --primitive-forest-400: #4ea885;
+  --primitive-forest-100: #e6f2ed;
+  --primitive-forest-950: #132920;
+
+  --primitive-terracotta-700: #963b24;
+  --primitive-terracotta-600: #b44c32;
+  --primitive-terracotta-400: #e07a5f;
+  --primitive-terracotta-100: #faeae5;
+  --primitive-terracotta-950: #2e1712;
+
+  --primitive-slate-700: #424d55;
+  --primitive-slate-600: #54616b;
+  --primitive-slate-400: #94a3b8;
+  --primitive-slate-100: #ebeef1;
+  --primitive-slate-950: #1c2227;
+
+  --primitive-radius-sm: 4px;
+  --primitive-radius-md: 6px;
+  --primitive-radius-lg: 10px;
+
+  --primitive-space-1: 0.25rem;
+  --primitive-space-2: 0.5rem;
+  --primitive-space-3: 0.75rem;
+  --primitive-space-4: 1rem;
+  --primitive-space-5: 1.25rem;
+  --primitive-space-6: 1.5rem;
+  --primitive-space-8: 2rem;
+
+  /* ------------------------------------------------------------------------
+     Layer 2: Semantic Tokens (Light Mode Default)
+     ------------------------------------------------------------------------ */
+  --bg-canvas: var(--primitive-paper-100);
+  --bg-surface: var(--primitive-paper-50);
+  --bg-subtle: var(--primitive-paper-200);
+  --bg-hover: #f1ece2;
+
+  --text-primary: var(--primitive-ink-900);
+  --text-secondary: var(--primitive-ink-600);
+  --text-muted: #666057;
+  --text-inverse: var(--primitive-paper-50);
+
+  --border-default: var(--primitive-paper-300);
+  --border-strong: #c4bba9;
+
+  --color-brand: var(--primitive-forest-700);
+  --color-brand-hover: var(--primitive-forest-800);
+  --color-brand-subtle: var(--primitive-forest-100);
+
+  --color-income: var(--primitive-forest-700);
+  --color-income-bg: var(--primitive-forest-100);
+
+  --color-expense: var(--primitive-terracotta-600);
+  --color-expense-hover: var(--primitive-terracotta-700);
+  --color-expense-bg: var(--primitive-terracotta-100);
+
+  --color-transfer: var(--primitive-slate-700);
+  --color-transfer-bg: var(--primitive-slate-100);
+
+  --focus-ring: var(--primitive-forest-700);
+  --shadow-elevated: 0 12px 32px -8px rgba(20, 19, 17, 0.14);
+
+  /* ------------------------------------------------------------------------
+     Layer 3: Component Tokens
+     ------------------------------------------------------------------------ */
+  --card-bg: var(--bg-surface);
+  --card-border: var(--border-default);
+  --card-radius: var(--primitive-radius-lg);
+
+  --btn-primary-bg: var(--color-brand);
+  --btn-primary-bg-hover: var(--color-brand-hover);
+  --btn-primary-fg: var(--text-inverse);
+  --btn-radius: var(--primitive-radius-md);
+
+  --btn-ghost-bg: transparent;
+  --btn-ghost-bg-hover: var(--bg-subtle);
+  --btn-ghost-fg: var(--text-primary);
+
+  --input-bg: var(--bg-surface);
+  --input-border: var(--border-strong);
+  --input-border-focus: var(--color-brand);
+  --input-fg: var(--text-primary);
+  --input-radius: var(--primitive-radius-sm);
+
+  --ledger-divider: var(--border-default);
+  --ledger-row-hover: var(--bg-hover);
+}
+
+[data-theme="dark"] {
+  --bg-canvas: var(--primitive-ink-950);
+  --bg-surface: var(--primitive-ink-900);
+  --bg-subtle: var(--primitive-ink-800);
+  --bg-hover: #24211d;
+
+  --text-primary: var(--primitive-ink-100);
+  --text-secondary: #bdb5a9;
+  --text-muted: #9e968a;
+  --text-inverse: var(--primitive-ink-950);
+
+  --border-default: #2e2a25;
+  --border-strong: #433e37;
+
+  --color-brand: var(--primitive-forest-400);
+  --color-brand-hover: #62bd99;
+  --color-brand-subtle: var(--primitive-forest-950);
+
+  --color-income: var(--primitive-forest-400);
+  --color-income-bg: var(--primitive-forest-950);
+
+  --color-expense: var(--primitive-terracotta-400);
+  --color-expense-hover: #ea917a;
+  --color-expense-bg: var(--primitive-terracotta-950);
+
+  --color-transfer: var(--primitive-slate-400);
+  --color-transfer-bg: var(--primitive-slate-950);
+
+  --focus-ring: var(--primitive-forest-400);
+  --shadow-elevated: 0 16px 40px -8px rgba(0, 0, 0, 0.55);
+}

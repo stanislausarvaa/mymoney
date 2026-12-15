@@ -10,6 +10,9 @@
   html {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    touch-action: pan-x pan-y;
+    overscroll-behavior-x: none;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
@@ -17,6 +20,27 @@
     color: var(--text-primary);
     font-family: var(--font-sans);
     line-height: 1.5;
+    touch-action: pan-x pan-y;
+    overscroll-behavior-x: none;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing inputs smaller than 16px */
+  @media (max-width: 640px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 
   a[href],

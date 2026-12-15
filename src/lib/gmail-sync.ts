@@ -119,15 +119,18 @@ export async function syncGmailForUser(userId: number): Promise<SyncResult> {
         continue;
       }
 
-      const emailDigits = `${detail.subject} ${detail.body}`.replace(/\D/g, "");
+      const combinedText = `${detail.subject} ${detail.body}`;
+      const emailDigits = combinedText.replace(/\D/g, "");
       const transferTargetWallet =
         parsed.type === "expense"
-          ? userWallets.find(
-              (w) =>
-                w.id !== resolvedWalletId &&
-                w.digits.length >= 4 &&
-                emailDigits.includes(w.digits)
-            )
+          ? userWallets.find((w) => {
+              if (w.id === resolvedWalletId || w.digits.length < 4) return false;
+              if (emailDigits.includes(w.digits)) return true;
+              // Match masked bank account numbers like XXXXXXXX8993 or ****8993
+              const last4 = w.digits.slice(-4);
+              const maskedPattern = new RegExp(`[xX*•]{2,}\\s*${last4}\\b`);
+              return maskedPattern.test(combinedText);
+            })
           : undefined;
 
       const finalType = transferTargetWallet ? "transfer" : parsed.type;

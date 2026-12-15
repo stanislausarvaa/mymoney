@@ -1,6 +1,18 @@
-<svg width="64" height="64" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="36" height="36" rx="9" fill="#1E4D3B" />
-  <path d="M11 9.5V26.5" stroke="#FDFBF7" stroke-width="2.4" stroke-linecap="round" />
-  <path d="M23.5 10.5L13.5 18L24 25.5" stroke="#FDFBF7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-  <circle cx="25.5" cy="10.5" r="2.5" fill="#E07A5F" />
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="kaskuBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#245C47" />
+      <stop offset="100%" stop-color="#173D2E" />
+    </linearGradient>
+  </defs>
+  <!-- Background tile -->
+  <rect width="64" height="64" rx="16" fill="url(#kaskuBg)" />
+  <!-- Top bill / card peeking out of wallet -->
+  <path d="M18 22.5C18 19.4624 20.4624 17 23.5 17H42.5C45.5376 17 48 19.4624 48 22.5V25H18V22.5Z" fill="#4EA885" />
+  <!-- Main wallet body -->
+  <rect x="14" y="22" width="36" height="26" rx="6" fill="#FDFBF7" />
+  <!-- Clasp recess on right -->
+  <path d="M38 30H50V40H38C35.2386 40 33 37.7614 33 35C33 32.2386 35.2386 30 38 30Z" fill="#1E4D3B" />
+  <!-- Terracotta coin / clasp button -->
+  <circle cx="38.5" cy="35" r="2.8" fill="#E07A5F" />
 </svg>

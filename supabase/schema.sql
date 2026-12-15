@@ -79,3 +79,54 @@ CREATE INDEX IF NOT EXISTS idx_transactions_wallet_id
 
 CREATE INDEX IF NOT EXISTS idx_transactions_to_wallet_id
   ON public.transactions (to_wallet_id);
+
+-- Multi-Gmail OAuth2 Integration & Auto-Parse Logs
+CREATE TABLE IF NOT EXISTS public.gmail_accounts (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  refresh_token_enc TEXT NOT NULL,
+  default_wallet_id BIGINT REFERENCES public.wallets(id) ON DELETE SET NULL,
+  auto_record BOOLEAN NOT NULL DEFAULT true,
+  last_synced_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, email)
+);
+
+CREATE INDEX IF NOT EXISTS idx_gmail_accounts_user_id ON public.gmail_accounts (user_id);
+
+CREATE TABLE IF NOT EXISTS public.email_import_logs (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  gmail_account_id BIGINT NOT NULL REFERENCES public.gmail_accounts(id) ON DELETE CASCADE,
+  gmail_message_id TEXT NOT NULL,
+  sender TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  parsed_amount BIGINT,
+  parsed_type TEXT CHECK (parsed_type IN ('income', 'expense')),
+  parsed_category TEXT,
+  parsed_date DATE,
+  status TEXT NOT NULL CHECK (status IN ('recorded', 'pending', 'ignored')),
+  transaction_id BIGINT REFERENCES public.transactions(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (gmail_account_id, gmail_message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_import_logs_user_id ON public.email_import_logs (user_id, created_at DESC);
+
+-- Bank & E-Wallet Email Source Rules (per-user mapping to wallets)
+CREATE TABLE IF NOT EXISTS public.email_sources (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  sender_pattern TEXT NOT NULL,
+  wallet_id BIGINT REFERENCES public.wallets(id) ON DELETE SET NULL,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, sender_pattern)
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_sources_user_id ON public.email_sources (user_id);
+
+-- Optional account number / phone / VA on wallets for auto-transfer detection
+ALTER TABLE public.wallets ADD COLUMN IF NOT EXISTS account_number TEXT NOT NULL DEFAULT '';

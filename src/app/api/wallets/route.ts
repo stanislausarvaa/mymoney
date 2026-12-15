@@ -11,6 +11,7 @@ export async function queryWalletsWithBalance(userId: number): Promise<Wallet[]>
     id: string;
     name: string;
     kind: Wallet["kind"];
+    account_number: string;
     initial_balance: string;
     balance: string;
     created_at: string;
@@ -20,6 +21,7 @@ export async function queryWalletsWithBalance(userId: number): Promise<Wallet[]>
       w.id,
       w.name,
       w.kind,
+      w.account_number,
       w.initial_balance,
       w.created_at,
       (
@@ -40,6 +42,7 @@ export async function queryWalletsWithBalance(userId: number): Promise<Wallet[]>
     id: Number(w.id),
     name: w.name,
     kind: w.kind,
+    account_number: w.account_number ?? "",
     initial_balance: Number(w.initial_balance),
     balance: Number(w.balance),
     created_at: w.created_at,
@@ -73,6 +76,10 @@ export async function POST(request: Request) {
     const body = (await request.json()) as Record<string, unknown>;
     const rawName = typeof body.name === "string" ? body.name.trim() : "";
     const kind = typeof body.kind === "string" ? body.kind : "";
+    const accountNumber =
+      typeof body.account_number === "string"
+        ? body.account_number.trim().slice(0, 40)
+        : "";
     const rawBalance = Number(body.initial_balance ?? 0);
 
     if (!rawName || rawName.length > 40) {
@@ -102,10 +109,10 @@ export async function POST(request: Request) {
 
     const pool = getPool();
     const { rows } = await pool.query<{ id: string }>(
-      `INSERT INTO public.wallets (user_id, name, kind, initial_balance)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO public.wallets (user_id, name, kind, account_number, initial_balance)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING id`,
-      [user.id, rawName, kind, rawBalance]
+      [user.id, rawName, kind, accountNumber, rawBalance]
     );
 
     const wallets = await queryWalletsWithBalance(user.id);

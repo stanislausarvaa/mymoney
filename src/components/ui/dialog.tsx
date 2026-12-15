@@ -33,11 +33,15 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-[var(--card-radius)] border border-[var(--card-border)] bg-[var(--card-bg)] p-6 text-[var(--text-primary)] shadow-[var(--shadow-elevated)] focus:outline-none",
+        "fixed inset-x-0 bottom-0 z-50 max-h-[88vh] w-full overflow-y-auto rounded-t-2xl border-t border-[var(--card-border)] bg-[var(--card-bg)] p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-[var(--text-primary)] shadow-[var(--shadow-elevated)] focus:outline-none sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[90vh] sm:w-[calc(100%-2rem)] sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[var(--card-radius)] sm:border sm:pb-6",
         className
       )}
       {...props}
     >
+      <div
+        aria-hidden="true"
+        className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-[var(--border-strong)] sm:hidden"
+      />
       {children}
       <DialogPrimitive.Close
         aria-label="Tutup dialog"

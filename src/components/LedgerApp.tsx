@@ -6,7 +6,10 @@ import {
   BookOpen,
   Tags,
   Wallet as WalletIcon,
+  Mail,
   User as UserIcon,
+  Pencil,
+  Download,
   LogOut,
 } from "lucide-react";
 import {
@@ -35,6 +38,7 @@ import {
   IconTrash,
 } from "./Icons";
 import { ThemeToggle } from "./ThemeToggle";
+import { BrandLogo } from "./BrandLogo";
 import { WalletModal } from "./WalletModal";
 import { AuthView } from "./AuthView";
 import { Button } from "@/components/ui/button";
@@ -51,10 +55,27 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { MonthPicker } from "@/components/ui/month-picker";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmailIntegrationPanel } from "./EmailIntegrationPanel";
+import { EditTransactionModal } from "./EditTransactionModal";
+import { EditCategoryModal } from "./EditCategoryModal";
+import { CashflowChartCard } from "./CashflowChartCard";
 import { CountUp } from "@/components/reactbits/CountUp";
 import { SpotlightCard } from "@/components/reactbits/SpotlightCard";
 
-type ActiveTab = "dashboard" | "ledger" | "categories" | "wallets" | "profile";
+type ActiveTab =
+  | "dashboard"
+  | "ledger"
+  | "categories"
+  | "wallets"
+  | "email"
+  | "profile";
 
 const KIND_LABELS: Record<Wallet["kind"], string> = {
   cash: WALLET_KINDS[0].label,
@@ -96,6 +117,7 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string>("");
+  const [chartRefreshKey, setChartRefreshKey] = useState<number>(0);
 
   // Quick-entry transaction form
   const [txType, setTxType] = useState<TransactionType>("expense");
@@ -116,8 +138,12 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
   const [catError, setCatError] = useState<string>("");
   const [catNotice, setCatNotice] = useState<string>("");
 
-  // Wallet modal
+  // Wallet modal & edit modals
   const [walletModalOpen, setWalletModalOpen] = useState<boolean>(false);
+  const [mobileEntryOpen, setMobileEntryOpen] = useState<boolean>(false);
+  const [editingWallet, setEditingWallet] = useState<Wallet | null>(null);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [walletActionError, setWalletActionError] = useState<string>("");
 
   // Confirm delete dialog
@@ -213,6 +239,7 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
         return;
       }
       applyLedgerData(data);
+      setChartRefreshKey((k) => k + 1);
     } catch {
       setLoadError("Tidak dapat terhubung ke server.");
     } finally {
@@ -266,6 +293,42 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
       cancelled = true;
     };
   }, [user, month, filterType, filterWalletId, searchQuery, page, pageSize, applyLedgerData]);
+
+  // Background auto-sync Gmail if last sync > 5 minutes ago
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    fetch("/api/integrations/gmail", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          accounts?: { last_synced_at: string | null }[];
+        };
+        const accounts = data.accounts ?? [];
+        if (accounts.length === 0) return;
+        const fiveMinAgo = Date.now() - 5 * 60 * 1000;
+        const needsSync = accounts.some(
+          (a) =>
+            !a.last_synced_at ||
+            new Date(a.last_synced_at).getTime() < fiveMinAgo
+        );
+        if (!needsSync || cancelled) return;
+        const syncRes = await fetch("/api/integrations/gmail/sync", {
+          method: "POST",
+        });
+        if (!syncRes.ok || cancelled) return;
+        const syncData = (await syncRes.json()) as { recorded?: number };
+        if ((syncData.recorded ?? 0) > 0 && !cancelled) {
+          void fetchLedger();
+        }
+      })
+      .catch(() => {
+        // Silent background check
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, fetchLedger]);
 
   if (!user) {
     return (
@@ -353,6 +416,7 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
       setAmount("");
       setNote("");
       setFormNotice("Transaksi berhasil dicatat.");
+      setMobileEntryOpen(false);
       const txMonth = date.slice(0, 7);
       if (txMonth !== month) {
         setMonth(txMonth);
@@ -533,6 +597,58 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
     summary.monthly_income > 0
       ? Math.round((summary.monthly_net / summary.monthly_income) * 100)
       : null;
+
+  const cashflowTotal = summary.monthly_income + summary.monthly_expense;
+  const incomeSharePct =
+    cashflowTotal > 0
+      ? Math.round((summary.monthly_income / cashflowTotal) * 100)
+      : 50;
+
+  const todayIso = getTodayIso();
+  const yesterdayDate = new Date();
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterdayIso = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
+
+  const groupedTransactions = transactions.reduce<
+    { date: string; label: string; net: number; items: Transaction[] }[]
+  >((groups, tx) => {
+    let group = groups.find((g) => g.date === tx.date);
+    if (!group) {
+      const label =
+        tx.date === todayIso
+          ? "Hari ini"
+          : tx.date === yesterdayIso
+            ? "Kemarin"
+            : formatShortDate(tx.date);
+      group = { date: tx.date, label, net: 0, items: [] };
+      groups.push(group);
+    }
+    group.items.push(tx);
+    if (tx.type === "income") group.net += tx.amount;
+    if (tx.type === "expense") group.net -= tx.amount;
+    return groups;
+  }, []);
+
+  function handleExportCsv() {
+    const header = ["Tanggal", "Jenis", "Kategori", "Dompet", "Dompet Tujuan", "Nominal", "Catatan"];
+    const rows = transactions.map((tx) => [
+      tx.date,
+      tx.type,
+      tx.category,
+      tx.wallet_name,
+      tx.to_wallet_name ?? "",
+      String(tx.amount),
+      `"${tx.note.replace(/"/g, '""')}"`,
+    ]);
+    const csv = [header.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `kasku-${month}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   const quickEntryCard = (
     <Card>
@@ -730,23 +846,23 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <header className="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-baseline gap-3">
-            <h1 className="font-serif text-2xl font-medium tracking-tight text-[var(--text-primary)]">
-              KasKu
-            </h1>
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)]/95 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <h1 className="sr-only">KasKu</h1>
+            <BrandLogo size={30} />
             <button
               type="button"
               onClick={() => setActiveTab("profile")}
-              className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+              aria-label={`Buka profil ${user.username}`}
+              className="hidden truncate rounded-[var(--primitive-radius-sm)] px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] sm:inline-block"
             >
               @{user.username}
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <div>
               <label htmlFor="month-filter" className="sr-only">
                 Pilih bulan buku kas
@@ -764,18 +880,30 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
             <Button
               type="button"
               variant="outline"
+              size="icon"
+              onClick={() => setActiveTab("profile")}
+              aria-label="Buka profil"
+              className="sm:hidden"
+            >
+              <UserIcon className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
               onClick={() => void handleLogout()}
               aria-label="Keluar dari akun"
+              className="hidden sm:inline-flex"
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Keluar</span>
+              <span>Keluar</span>
             </Button>
           </div>
         </div>
 
+        {/* Desktop Editorial Tab Bar */}
         <nav
           aria-label="Navigasi utama"
-          className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2 sm:px-6"
+          className="mx-auto hidden max-w-6xl gap-1 px-6 md:flex"
         >
           {(
             [
@@ -783,6 +911,7 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
               { id: "ledger", label: "Buku Kas", icon: BookOpen },
               { id: "categories", label: "Kategori", icon: Tags },
               { id: "wallets", label: "Dompet", icon: WalletIcon },
+              { id: "email", label: "Email", icon: Mail },
               { id: "profile", label: "Profil", icon: UserIcon },
             ] as const
           ).map((tab) => {
@@ -794,10 +923,10 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                 type="button"
                 aria-current={active ? "page" : undefined}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[var(--btn-radius)] px-3.5 text-sm font-medium transition-colors ${
+                className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3.5 text-sm font-medium transition-colors ${
                   active
-                    ? "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    ? "border-[var(--color-brand)] text-[var(--text-primary)]"
+                    : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />
@@ -808,7 +937,7 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
         </nav>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 pb-24 sm:px-6 sm:py-8 md:pb-10">
         {activeTab === "dashboard" && (
           <div className="space-y-6">
             <SpotlightCard className="p-6">
@@ -854,10 +983,70 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                   </p>
                 </div>
               </div>
+
+              {cashflowTotal > 0 && (
+                <div className="mt-5">
+                  <div className="mb-1.5 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                    <span>Pemasukan {incomeSharePct}%</span>
+                    <span>Pengeluaran {100 - incomeSharePct}%</span>
+                  </div>
+                  <div className="flex h-2 w-full overflow-hidden rounded-[var(--primitive-radius-sm)] bg-[var(--bg-subtle)]">
+                    <div
+                      className="h-full bg-[var(--color-income)] transition-all duration-300"
+                      style={{ width: `${incomeSharePct}%` }}
+                    />
+                    <div
+                      className="h-full bg-[var(--color-expense)] transition-all duration-300"
+                      style={{ width: `${100 - incomeSharePct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </SpotlightCard>
+
+            {/* Quick Wallet Strip on Dashboard */}
+            {wallets.length > 0 && (
+              <section aria-label="Ringkasan dompet">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Dompet Aktif
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("wallets")}
+                    className="text-xs font-medium text-[var(--color-brand)] hover:underline"
+                  >
+                    Kelola dompet
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                  {wallets.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => {
+                        setFilterWalletId(String(w.id));
+                        setPage(1);
+                        setActiveTab("ledger");
+                      }}
+                      className="rounded-[var(--card-radius)] border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 text-left transition-all duration-150 hover:border-[var(--border-strong)] active:scale-[0.99]"
+                    >
+                      <p className="truncate text-xs text-[var(--text-secondary)]">
+                        {w.name}
+                      </p>
+                      <p className="tabular-nums mt-1 truncate text-base font-semibold text-[var(--text-primary)]">
+                        {formatRupiah(w.balance)}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
               <div className="space-y-6 lg:col-span-7">
+                <CashflowChartCard month={month} refreshKey={chartRefreshKey} />
+
                 <Card>
                   <CardHeader>
                     <CardTitle>
@@ -955,7 +1144,9 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                 </Card>
               </div>
 
-              <div className="space-y-6 lg:col-span-5">{quickEntryCard}</div>
+              <div className="hidden space-y-6 md:block lg:sticky lg:top-28 lg:col-span-5 lg:self-start">
+                {quickEntryCard}
+              </div>
             </div>
           </div>
         )}
@@ -969,9 +1160,22 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                     <h2 className="font-serif text-xl font-medium text-[var(--text-primary)]">
                       Buku Besar Transaksi
                     </h2>
-                    <span className="text-xs text-[var(--text-secondary)]">
-                      {pagination.total} catatan
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[var(--text-secondary)]">
+                        {pagination.total} catatan
+                      </span>
+                      {transactions.length > 0 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleExportCsv}
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>CSV</span>
+                        </Button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1073,90 +1277,123 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                     </p>
                   </div>
                 ) : (
-                  <ul className="divide-y divide-[var(--ledger-divider)]">
-                    {transactions.map((tx) => {
-                      const isIncome = tx.type === "income";
-                      const isExpense = tx.type === "expense";
-                      const isTransfer = tx.type === "transfer";
-
-                      return (
-                        <li
-                          key={tx.id}
-                          className="flex items-center justify-between gap-3 px-5 py-4 transition-colors hover:bg-[var(--ledger-row-hover)]"
-                        >
-                          <div className="flex min-w-0 items-start gap-3">
+                  <div className="divide-y divide-[var(--ledger-divider)]">
+                    {groupedTransactions.map((group) => (
+                      <div key={group.date}>
+                        <div className="flex items-center justify-between bg-[var(--bg-subtle)]/60 px-4 py-2 text-xs font-medium text-[var(--text-secondary)] sm:px-5">
+                          <span>{group.label}</span>
+                          {group.net !== 0 && (
                             <span
-                              className={`mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--primitive-radius-md)] ${
-                                isIncome
-                                  ? "bg-[var(--color-income-bg)] text-[var(--color-income)]"
-                                  : isExpense
-                                    ? "bg-[var(--color-expense-bg)] text-[var(--color-expense)]"
-                                    : "bg-[var(--color-transfer-bg)] text-[var(--color-transfer)]"
-                              }`}
-                            >
-                              {isIncome ? (
-                                <IconIncome className="h-4 w-4" />
-                              ) : isExpense ? (
-                                <IconExpense className="h-4 w-4" />
-                              ) : (
-                                <IconTransfer className="h-4 w-4" />
-                              )}
-                            </span>
-
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                                {tx.category}
-                              </p>
-                              {tx.note && (
-                                <p className="truncate text-sm text-[var(--text-secondary)]">
-                                  {tx.note}
-                                </p>
-                              )}
-                              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                                {formatShortDate(tx.date)} ·{" "}
-                                {isTransfer && tx.to_wallet_name
-                                  ? `${tx.wallet_name} ke ${tx.to_wallet_name}`
-                                  : tx.wallet_name}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span
-                              className={`tabular-nums text-sm font-semibold sm:text-base ${
-                                isIncome
+                              className={`tabular-nums ${
+                                group.net > 0
                                   ? "text-[var(--color-income)]"
-                                  : isExpense
-                                    ? "text-[var(--color-expense)]"
-                                    : "text-[var(--color-transfer)]"
+                                  : "text-[var(--color-expense)]"
                               }`}
                             >
-                              {isIncome ? "+" : isExpense ? "-" : ""}
-                              {formatRupiah(tx.amount)}
+                              {group.net > 0 ? "+" : ""}
+                              {formatRupiah(group.net)}
                             </span>
+                          )}
+                        </div>
+                        <ul className="divide-y divide-[var(--ledger-divider)]">
+                          {group.items.map((tx) => {
+                            const isIncome = tx.type === "income";
+                            const isExpense = tx.type === "expense";
+                            const isTransfer = tx.type === "transfer";
 
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  kind: "transaction",
-                                  id: tx.id,
-                                  title: "Hapus Transaksi?",
-                                  description: `Catatan ${tx.category} sebesar ${formatRupiah(tx.amount)} pada ${formatShortDate(tx.date)} akan dihapus permanen dan saldo dompet akan disesuaikan.`,
-                                })
-                              }
-                              aria-label={`Hapus transaksi ${tx.category} sebesar ${formatRupiah(tx.amount)}`}
-                              className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
-                            >
-                              <IconTrash className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                            return (
+                              <li
+                                key={tx.id}
+                                className="flex flex-col gap-2.5 px-4 py-3.5 transition-colors hover:bg-[var(--ledger-row-hover)] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-4"
+                              >
+                                <div className="flex min-w-0 items-start gap-3">
+                                  <span
+                                    className={`mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--primitive-radius-md)] ${
+                                      isIncome
+                                        ? "bg-[var(--color-income-bg)] text-[var(--color-income)]"
+                                        : isExpense
+                                          ? "bg-[var(--color-expense-bg)] text-[var(--color-expense)]"
+                                          : "bg-[var(--color-transfer-bg)] text-[var(--color-transfer)]"
+                                    }`}
+                                  >
+                                    {isIncome ? (
+                                      <IconIncome className="h-4 w-4" />
+                                    ) : isExpense ? (
+                                      <IconExpense className="h-4 w-4" />
+                                    ) : (
+                                      <IconTransfer className="h-4 w-4" />
+                                    )}
+                                  </span>
+
+                                  <div className="min-w-0 flex-1">
+                                    <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                                      {tx.category}
+                                    </p>
+                                    {tx.note && (
+                                      <p className="line-clamp-2 text-sm text-[var(--text-secondary)] sm:truncate">
+                                        {tx.note}
+                                      </p>
+                                    )}
+                                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                                      {isTransfer && tx.to_wallet_name
+                                        ? `${tx.wallet_name} ke ${tx.to_wallet_name}`
+                                        : tx.wallet_name}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 items-center justify-between gap-2 pl-12 sm:justify-end sm:pl-0">
+                                  <span
+                                    className={`tabular-nums text-sm font-semibold sm:text-base ${
+                                      isIncome
+                                        ? "text-[var(--color-income)]"
+                                        : isExpense
+                                          ? "text-[var(--color-expense)]"
+                                          : "text-[var(--color-transfer)]"
+                                    }`}
+                                  >
+                                    {isIncome ? "+" : isExpense ? "-" : ""}
+                                    {formatRupiah(tx.amount)}
+                                  </span>
+
+                                  <div className="flex items-center gap-2">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() => setEditingTx(tx)}
+                                      aria-label={`Edit transaksi ${tx.category} sebesar ${formatRupiah(tx.amount)}`}
+                                      className="text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                                    >
+                                      <Pencil className="h-4 w-4" aria-hidden="true" />
+                                    </Button>
+
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() =>
+                                        setDeleteTarget({
+                                          kind: "transaction",
+                                          id: tx.id,
+                                          title: "Hapus Transaksi?",
+                                          description: `Catatan ${tx.category} sebesar ${formatRupiah(tx.amount)} pada ${formatShortDate(tx.date)} akan dihapus permanen dan saldo dompet akan disesuaikan.`,
+                                        })
+                                      }
+                                      aria-label={`Hapus transaksi ${tx.category} sebesar ${formatRupiah(tx.amount)}`}
+                                      className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
+                                    >
+                                      <IconTrash className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
                 )}
 
                 {!loading && !loadError && pagination.total > 0 && (
@@ -1226,79 +1463,54 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
               </Card>
             </div>
 
-            <div className="lg:col-span-5">{quickEntryCard}</div>
+            <div className="hidden md:block lg:sticky lg:top-28 lg:col-span-5 lg:self-start">
+              {quickEntryCard}
+            </div>
           </div>
         )}
 
         {activeTab === "categories" && (
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-            <div className="lg:col-span-5">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Tambah Kategori</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <form onSubmit={handleAddCategory} className="space-y-4">
-                    <div>
-                      <label
-                        htmlFor="cat-name"
-                        className="block text-sm font-medium text-[var(--text-primary)]"
-                      >
-                        Nama Kategori
-                      </label>
-                      <Input
-                        id="cat-name"
-                        type="text"
-                        required
-                        maxLength={40}
-                        value={newCatName}
-                        onChange={(e) => setNewCatName(e.target.value)}
-                        placeholder="Contoh: Kopi, Cicilan, Dividen"
-                        className="mt-1.5"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="cat-type"
-                        className="block text-sm font-medium text-[var(--text-primary)]"
-                      >
-                        Jenis Kategori
-                      </label>
-                      <Select
-                        value={newCatType}
-                        onValueChange={(val) =>
-                          setNewCatType(val as CategoryType)
-                        }
-                      >
-                        <SelectTrigger id="cat-type" className="mt-1.5">
-                          <SelectValue placeholder="Pilih jenis kategori" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="expense">Pengeluaran</SelectItem>
-                          <SelectItem value="income">Pemasukan</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    {catError && (
-                      <p
-                        role="alert"
-                        className="rounded-[var(--input-radius)] bg-[var(--color-expense-bg)] px-3 py-2 text-sm text-[var(--color-expense)]"
-                      >
-                        {catError}
-                      </p>
-                    )}
-
-                    {catNotice && (
-                      <p
-                        role="status"
-                        className="rounded-[var(--input-radius)] bg-[var(--color-income-bg)] px-3 py-2 text-sm text-[var(--color-income)]"
-                      >
-                        {catNotice}
-                      </p>
-                    )}
-
+          <div className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Tambah Kategori</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form
+                  onSubmit={handleAddCategory}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-12"
+                >
+                  <div className="sm:col-span-6">
+                    <label htmlFor="cat-name" className="sr-only">
+                      Nama Kategori
+                    </label>
+                    <Input
+                      id="cat-name"
+                      type="text"
+                      required
+                      maxLength={40}
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      placeholder="Nama kategori baru (mis. Kopi, Cicilan, Dividen)"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <Select
+                      value={newCatType}
+                      onValueChange={(val) =>
+                        setNewCatType(val as CategoryType)
+                      }
+                    >
+                      <SelectTrigger id="cat-type" aria-label="Jenis kategori">
+                        <SelectValue placeholder="Pilih jenis" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="expense">Pengeluaran</SelectItem>
+                        <SelectItem value="income">Pemasukan</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="sm:col-span-3">
                     <Button
                       type="submit"
                       disabled={catSubmitting}
@@ -1306,12 +1518,30 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                     >
                       {catSubmitting ? "Menyimpan..." : "Tambah Kategori"}
                     </Button>
-                  </form>
-                </CardContent>
-              </Card>
-            </div>
+                  </div>
+                </form>
 
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:col-span-7">
+                {catError && (
+                  <p
+                    role="alert"
+                    className="mt-3 rounded-[var(--input-radius)] bg-[var(--color-expense-bg)] px-3 py-2 text-sm text-[var(--color-expense)]"
+                  >
+                    {catError}
+                  </p>
+                )}
+
+                {catNotice && (
+                  <p
+                    role="status"
+                    className="mt-3 rounded-[var(--input-radius)] bg-[var(--color-income-bg)] px-3 py-2 text-sm text-[var(--color-income)]"
+                  >
+                    {catNotice}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
               <Card>
                 <CardHeader>
                   <CardTitle>Kategori Pengeluaran</CardTitle>
@@ -1331,23 +1561,35 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                           <span className="text-sm font-medium text-[var(--text-primary)]">
                             {cat.name}
                           </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() =>
-                              setDeleteTarget({
-                                kind: "category",
-                                id: cat.id,
-                                title: "Hapus Kategori?",
-                                description: `Kategori "${cat.name}" akan dihapus dari daftar pilihan Anda. Transaksi lama yang memakai nama ini tetap aman.`,
-                              })
-                            }
-                            aria-label={`Hapus kategori ${cat.name}`}
-                            className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
-                          >
-                            <IconTrash className="h-4 w-4" />
-                          </Button>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setEditingCategory(cat)}
+                              aria-label={`Edit kategori ${cat.name}`}
+                              className="text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                            >
+                              <Pencil className="h-4 w-4" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  kind: "category",
+                                  id: cat.id,
+                                  title: "Hapus Kategori?",
+                                  description: `Kategori "${cat.name}" akan dihapus dari daftar pilihan Anda. Transaksi lama yang memakai nama ini tetap aman.`,
+                                })
+                              }
+                              aria-label={`Hapus kategori ${cat.name}`}
+                              className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
+                            >
+                              <IconTrash className="h-4 w-4" />
+                            </Button>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -1374,23 +1616,35 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                           <span className="text-sm font-medium text-[var(--text-primary)]">
                             {cat.name}
                           </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() =>
-                              setDeleteTarget({
-                                kind: "category",
-                                id: cat.id,
-                                title: "Hapus Kategori?",
-                                description: `Kategori "${cat.name}" akan dihapus dari daftar pilihan Anda. Transaksi lama yang memakai nama ini tetap aman.`,
-                              })
-                            }
-                            aria-label={`Hapus kategori ${cat.name}`}
-                            className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
-                          >
-                            <IconTrash className="h-4 w-4" />
-                          </Button>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setEditingCategory(cat)}
+                              aria-label={`Edit kategori ${cat.name}`}
+                              className="text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                            >
+                              <Pencil className="h-4 w-4" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  kind: "category",
+                                  id: cat.id,
+                                  title: "Hapus Kategori?",
+                                  description: `Kategori "${cat.name}" akan dihapus dari daftar pilihan Anda. Transaksi lama yang memakai nama ini tetap aman.`,
+                                })
+                              }
+                              aria-label={`Hapus kategori ${cat.name}`}
+                              className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
+                            >
+                              <IconTrash className="h-4 w-4" />
+                            </Button>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -1402,74 +1656,118 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
         )}
 
         {activeTab === "wallets" && (
-          <Card className="max-w-2xl">
-            <CardHeader className="flex-row items-center justify-between space-y-0">
-              <CardTitle>Dompet Saya</CardTitle>
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-serif text-2xl font-medium text-[var(--text-primary)]">
+                  Dompet Saya
+                </h2>
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Kelola saldo tunai, rekening bank, dan e-wallet Anda.
+                </p>
+              </div>
               <Button
                 type="button"
-                variant="outline"
                 onClick={() => {
                   setWalletActionError("");
+                  setEditingWallet(null);
                   setWalletModalOpen(true);
                 }}
               >
                 <IconPlus className="h-4 w-4" />
                 <span>Tambah Dompet</span>
               </Button>
-            </CardHeader>
-            <CardContent>
-              {walletActionError && (
-                <p
-                  role="alert"
-                  className="mb-4 rounded-[var(--input-radius)] bg-[var(--color-expense-bg)] px-3 py-2 text-sm text-[var(--color-expense)]"
-                >
-                  {walletActionError}
-                </p>
-              )}
+            </div>
 
-              <ul className="divide-y divide-[var(--ledger-divider)]">
-                {wallets.map((w) => (
-                  <li
-                    key={w.id}
-                    className="flex items-center justify-between gap-3 py-3.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[var(--text-primary)]">
-                        {w.name}
-                      </p>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {KIND_LABELS[w.kind]}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="tabular-nums text-sm font-semibold text-[var(--text-primary)]">
-                        {formatRupiah(w.balance)}
-                      </span>
-                      {wallets.length > 1 && (
+            {walletActionError && (
+              <p
+                role="alert"
+                className="rounded-[var(--input-radius)] bg-[var(--color-expense-bg)] px-3 py-2 text-sm text-[var(--color-expense)]"
+              >
+                {walletActionError}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {wallets.map((w) => {
+                const share =
+                  summary.total_balance > 0 && w.balance > 0
+                    ? Math.round((w.balance / summary.total_balance) * 100)
+                    : 0;
+                return (
+                  <Card key={w.id} className="p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-serif text-lg font-medium text-[var(--text-primary)]">
+                          {w.name}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                          {KIND_LABELS[w.kind]}
+                          {w.account_number ? ` · ${w.account_number}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon"
-                          onClick={() =>
-                            setDeleteTarget({
-                              kind: "wallet",
-                              id: w.id,
-                              title: "Hapus Dompet?",
-                              description: `Dompet "${w.name}" (${KIND_LABELS[w.kind]}) akan dihapus permanen jika sudah tidak memiliki riwayat transaksi.`,
-                            })
-                          }
-                          aria-label={`Hapus dompet ${w.name}`}
-                          className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
+                          onClick={() => {
+                            setWalletActionError("");
+                            setEditingWallet(w);
+                            setWalletModalOpen(true);
+                          }}
+                          aria-label={`Edit dompet ${w.name}`}
+                          className="text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                         >
-                          <IconTrash className="h-4 w-4" />
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
                         </Button>
-                      )}
+                        {wallets.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() =>
+                              setDeleteTarget({
+                                kind: "wallet",
+                                id: w.id,
+                                title: "Hapus Dompet?",
+                                description: `Dompet "${w.name}" (${KIND_LABELS[w.kind]}) akan dihapus permanen jika sudah tidak memiliki riwayat transaksi.`,
+                              })
+                            }
+                            aria-label={`Hapus dompet ${w.name}`}
+                            className="text-[var(--text-muted)] hover:bg-[var(--color-expense-bg)] hover:text-[var(--color-expense)]"
+                          >
+                            <IconTrash className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
+
+                    <p className="tabular-nums mt-4 font-serif text-2xl font-medium text-[var(--text-primary)]">
+                      {formatRupiah(w.balance)}
+                    </p>
+
+                    <div className="mt-3">
+                      <div className="mb-1 flex justify-between text-xs text-[var(--text-muted)]">
+                        <span>Porsi dari total saldo</span>
+                        <span className="tabular-nums">{share}%</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-[var(--primitive-radius-sm)] bg-[var(--bg-subtle)]">
+                        <div
+                          className="h-full bg-[var(--color-brand)]"
+                          style={{ width: `${share}%` }}
+                        />
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "email" && (
+          <EmailIntegrationPanel wallets={wallets} onSynced={fetchLedger} />
         )}
 
         {activeTab === "profile" && (
@@ -1630,22 +1928,125 @@ export function LedgerApp({ initialUser }: LedgerAppProps) {
                 </CardContent>
               </Card>
             </div>
+
+            <div className="lg:col-span-12">
+              <Card>
+                <CardContent className="flex flex-wrap items-center justify-between gap-4 py-5">
+                  <div>
+                    <p className="text-sm font-medium text-[var(--text-primary)]">
+                      Sesi Akun (@{user.username})
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Keluar dari perangkat ini kapan saja.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => void handleLogout()}
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    <span>Keluar dari Akun</span>
+                  </Button>
+                </CardContent>
+              </Card>
+            </div>
           </div>
         )}
       </main>
 
-      <footer className="border-t border-[var(--border-default)] bg-[var(--bg-surface)]">
+      <footer className="hidden border-t border-[var(--border-default)] bg-[var(--bg-surface)] md:block">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-[var(--text-secondary)] sm:px-6">
           <span>KasKu: Buku Kas Pribadi</span>
           <span>Data tersimpan di Supabase Postgres</span>
         </div>
       </footer>
 
+      {/* Mobile FAB + Catat */}
+      <button
+        type="button"
+        onClick={() => setMobileEntryOpen(true)}
+        aria-label="Catat transaksi baru"
+        className="fixed bottom-20 right-4 z-40 inline-flex min-h-12 items-center gap-2 rounded-[var(--btn-radius)] bg-[var(--btn-primary-bg)] px-4 text-sm font-semibold text-[var(--btn-primary-fg)] shadow-[var(--shadow-elevated)] transition-transform active:scale-95 md:hidden"
+      >
+        <IconPlus className="h-4 w-4" />
+        <span>Catat</span>
+      </button>
+
+      {/* Mobile Bottom Navigation (safe-area aware) */}
+      <nav
+        aria-label="Navigasi mobile"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs md:hidden"
+      >
+        <div className="grid grid-cols-5">
+          {(
+            [
+              { id: "dashboard", label: "Beranda", icon: LayoutDashboard },
+              { id: "ledger", label: "Buku Kas", icon: BookOpen },
+              { id: "categories", label: "Kategori", icon: Tags },
+              { id: "wallets", label: "Dompet", icon: WalletIcon },
+              { id: "email", label: "Email", icon: Mail },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-colors ${
+                  active
+                    ? "text-[var(--color-brand)]"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       <WalletModal
         open={walletModalOpen}
-        onClose={() => setWalletModalOpen(false)}
-        onCreated={fetchLedger}
+        wallet={editingWallet}
+        onClose={() => {
+          setWalletModalOpen(false);
+          setEditingWallet(null);
+        }}
+        onSaved={fetchLedger}
       />
+
+      <EditTransactionModal
+        transaction={editingTx}
+        wallets={wallets}
+        categories={categories}
+        onClose={() => setEditingTx(null)}
+        onSaved={fetchLedger}
+      />
+
+      <EditCategoryModal
+        category={editingCategory}
+        onClose={() => setEditingCategory(null)}
+        onSaved={fetchLedger}
+      />
+
+      <Dialog open={mobileEntryOpen} onOpenChange={setMobileEntryOpen}>
+        <DialogContent className="p-0 pt-3 sm:p-0">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Catat Transaksi</DialogTitle>
+            <DialogDescription>
+              Formulir pencatatan pemasukan, pengeluaran, atau transfer baru.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="[&>div]:border-0 [&>div]:shadow-none">
+            {quickEntryCard}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={deleteTarget !== null}

@@ -17,6 +17,7 @@ export interface Wallet {
   id: number;
   name: string;
   kind: "cash" | "bank" | "ewallet";
+  account_number: string;
   initial_balance: number;
   balance: number;
   created_at: string;
